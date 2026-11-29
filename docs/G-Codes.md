@@ -191,12 +191,14 @@ The following commands are available when the
 
 #### BED_MESH_CALIBRATE
 `BED_MESH_CALIBRATE [PROFILE=<name>] [METHOD=manual] [HORIZONTAL_MOVE_Z=<value>]
-[<probe_parameter>=<value>] [<mesh_parameter>=<value>] [ADAPTIVE=1]
+[<probe_parameter>=<value>] [<mesh_parameter>=<value>] [SAVE=<0|1>] [ADAPTIVE=1]
 [ADAPTIVE_MARGIN=<value>]`: This command probes the bed using generated points
 specified by the parameters in the config. After probing, a mesh is generated
 and z-movement is adjusted according to the mesh.
 The mesh will be saved into a profile specified by the `PROFILE` parameter,
 or `default` if unspecified.
+Use `SAVE=0` to apply a full mesh without saving a profile or staging changes
+for `SAVE_CONFIG`. `SAVE` defaults to `1`.
 See the PROBE command for details on the optional probe parameters. If
 METHOD=manual is specified then the manual probing tool is activated - see the
 MANUAL_PROBE command above for details on the additional commands available
