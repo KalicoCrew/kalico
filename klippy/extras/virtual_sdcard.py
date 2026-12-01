@@ -272,13 +272,16 @@ class VirtualSD:
     def _handle_analyze_shutdown(self, msg, details):
         if self.work_timer is not None:
             self.must_pause_work = True
-            self.gcode_provider.handle_shutdown()
+            # CANCEL_PRINT run from on_error_gcode clears the provider
+            # while work_handler (and so work_timer) is still live
+            if self.gcode_provider is not None:
+                self.gcode_provider.handle_shutdown()
 
     def get_file_list(self, check_subdirs=False):
         return self.virtualsd_gcode_provider.get_file_list(check_subdirs)
 
     def stats(self, eventtime):
-        if self.work_timer is None:
+        if self.work_timer is None or self.gcode_provider is None:
             return False, ""
         return self.gcode_provider.get_stats(eventtime)
 
