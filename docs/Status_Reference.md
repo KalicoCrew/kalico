@@ -525,6 +525,16 @@ The following information is available in the `query_endstops` object
   the QUERY_ENDSTOP command must be run prior to the macro containing
   this reference.
 
+## resonance_tester
+
+The following information is available in the `resonance_tester`
+object (this object is available if resonance_tester is defined):
+- `shapers`: The list of input shaper types this firmware can fit and
+  apply, such as `["zv", "mzv", "zvd", "ei", "2hump_ei", "3hump_ei"]`.
+- `smoothers`: The list of input smoother types this firmware can fit
+  and apply, such as `["smooth_zv", "smooth_mzv"]`. The field is absent
+  on firmware without input smoothers.
+
 ## screws_tilt_adjust
 
 The following information is available in the `screws_tilt_adjust`
