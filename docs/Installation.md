@@ -85,7 +85,8 @@ at https://github.com/dw-0/kiauh
 
 As an alternative to KIAUH, the repository ships OS-specific setup
 scripts in [scripts/](../scripts/) (for example `install-debian.sh`,
-`install-arch.sh` or `install-ubuntu-22.04.sh`). After cloning the
+`install-arch.sh`, `install-ubuntu-22.04.sh` or
+`install-ubuntu-26.10.sh`). After cloning the
 repository, the matching script installs the required system packages,
 creates the `~/klippy-env` python environment and registers the
 `klipper` service:
