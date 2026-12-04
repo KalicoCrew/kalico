@@ -3578,7 +3578,7 @@ adaptive bed meshes and attempting print moves outside of the meshed area.</p>
 <h2 id="bed-mesh-gcodes">Bed Mesh Gcodes<a class="headerlink" href="#bed-mesh-gcodes" title="Permanent link">&para;</a></h2>
 <h3 id="calibration">Calibration<a class="headerlink" href="#calibration" title="Permanent link">&para;</a></h3>
 <p><code>BED_MESH_CALIBRATE PROFILE=&lt;name&gt; METHOD=[manual | automatic] [&lt;probe_parameter&gt;=&lt;value&gt;]
- [&lt;mesh_parameter&gt;=&lt;value&gt;] [ADAPTIVE=[0|1] [ADAPTIVE_MARGIN=&lt;value&gt;]</code><br>
+ [&lt;mesh_parameter&gt;=&lt;value&gt;] [SAVE=&lt;0|1&gt;] [ADAPTIVE=[0|1] [ADAPTIVE_MARGIN=&lt;value&gt;]</code><br>
 <em>Default Profile:  default</em><br>
 <em>Default Method:  automatic if a probe is detected, otherwise manual</em> <br>
 <em>Default Adaptive: 0</em> <br>
@@ -3588,6 +3588,8 @@ adaptive bed meshes and attempting print moves outside of the meshed area.</p>
 or <code>default</code> if unspecified. If <code>METHOD=manual</code> is selected then manual probing
 will occur.  When switching between automatic and manual probing the generated
 mesh points will automatically be adjusted.</p>
+<p>Use <code>SAVE=0</code> to apply a full mesh without saving a profile or staging changes
+for <code>SAVE_CONFIG</code>. <code>SAVE</code> defaults to <code>1</code>.</p>
 <p>It is possible to specify mesh parameters to modify the probed area.  The
 following parameters are available:</p>
 <ul>

@@ -9983,12 +9983,14 @@ error stops it. <code>AXIS</code> and <code>SAMPLE_COUNT</code> are no longer su
 (also see the <a href="Bed_Mesh.html">bed mesh guide</a>).</p>
 <h4 id="bed_mesh_calibrate">BED_MESH_CALIBRATE<a class="headerlink" href="#bed_mesh_calibrate" title="Permanent link">&para;</a></h4>
 <p><code>BED_MESH_CALIBRATE [PROFILE=&lt;name&gt;] [METHOD=manual] [HORIZONTAL_MOVE_Z=&lt;value&gt;]
-[&lt;probe_parameter&gt;=&lt;value&gt;] [&lt;mesh_parameter&gt;=&lt;value&gt;] [ADAPTIVE=1]
+[&lt;probe_parameter&gt;=&lt;value&gt;] [&lt;mesh_parameter&gt;=&lt;value&gt;] [SAVE=&lt;0|1&gt;] [ADAPTIVE=1]
 [ADAPTIVE_MARGIN=&lt;value&gt;]</code>: This command probes the bed using generated points
 specified by the parameters in the config. After probing, a mesh is generated
 and z-movement is adjusted according to the mesh.
 The mesh will be saved into a profile specified by the <code>PROFILE</code> parameter,
 or <code>default</code> if unspecified.
+Use <code>SAVE=0</code> to apply a full mesh without saving a profile or staging changes
+for <code>SAVE_CONFIG</code>. <code>SAVE</code> defaults to <code>1</code>.
 See the PROBE command for details on the optional probe parameters. If
 METHOD=manual is specified then the manual probing tool is activated - see the
 MANUAL_PROBE command above for details on the additional commands available
