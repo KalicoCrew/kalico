@@ -246,10 +246,6 @@ config NEED_SOS_FILTER
     bool
     depends on NEED_LOAD_CELL_PROBE
     default y
-config WANT_OPTIMIZE_SIZE
-    bool
-    default n
-
 menu "Feature Configuration"
 comment "Microcontroller interfaces"
 config WANT_ADC
@@ -339,7 +335,7 @@ config WANT_SENSOR_ANGLE
 comment "Compiler options"
 config WANT_OPTIMIZE_SIZE
     bool "Optimize for code size (-Os) not speed (-O2)"
-    default y if CONFIG_HAVE_LIMITED_CODE_SIZE
+    default y if HAVE_LIMITED_CODE_SIZE
     default n
 endmenu
 
