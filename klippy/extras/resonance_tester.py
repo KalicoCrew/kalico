@@ -10,7 +10,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 
-from . import shaper_calibrate
+from . import shaper_calibrate, shaper_defs
 
 
 class TestAxis:
@@ -361,6 +361,11 @@ class ResonanceTester:
             desc=self.cmd_SHAPER_CALIBRATE_help,
         )
         self.printer.register_event_handler("klippy:connect", self.connect)
+
+    def get_status(self, eventtime):
+        return {
+            "shapers": [s.name for s in shaper_defs.INPUT_SHAPERS],
+        }
 
     def connect(self):
         self.accel_chips = []
