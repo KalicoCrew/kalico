@@ -164,17 +164,24 @@ The following commands are available when the
 section](Config_Reference.md#axis_twist_compensation) is enabled.
 
 #### AXIS_TWIST_COMPENSATION_CALIBRATE
-`AXIS_TWIST_COMPENSATION_CALIBRATE [AXIS=<X|Y>]
-[SAMPLE_COUNT=<value>] [<probe_parameter>=<value>]`:
+`AXIS_TWIST_COMPENSATION_CALIBRATE [PROBE=<name>]
+[REFERENCE_PROBE=<name>] [<probe_parameter>=<value>]`:
 
-Calibrates axis twist compensation by specifying the target axis or
-enabling automatic calibration.
+Measure a complete mesh with the target probe, followed by a complete mesh
+with the reference probe. Omitted `PROBE` selects the default probe.
+`REFERENCE_PROBE` overrides the target's configured `reference_probe`, which
+otherwise inherits from the base section and defaults to `manual`.
 
-- **SAMPLE_COUNT:** Number of points tested during the calibration.
-If not specified, it defaults to 3.
+Mesh settings come from `[axis_twist_compensation]`, with overrides from
+`[axis_twist_compensation <target>]` when present. A target does not need an
+existing named section. The resulting reference-minus-target mesh has its
+mean removed and becomes active immediately. Run `SAVE_CONFIG` to store the
+mesh, its layout, and selected reference under the target's named section.
 
-- **AXIS:** Define the axis (`X` or `Y`) for which the twist compensation
-will be calibrated. If not specified, the axis defaults to `'X'`.
+During a manual pass, use `TESTZ` and `ACCEPT` at each point, or `ABORT` to
+cancel. Cancellation or probing errors restore the previous map. A calling
+macro waits for calibration to finish before continuing; cancellation or an
+error stops it. `AXIS` and `SAMPLE_COUNT` are no longer supported.
 
 ### [bed_mesh]
 
@@ -184,12 +191,14 @@ The following commands are available when the
 
 #### BED_MESH_CALIBRATE
 `BED_MESH_CALIBRATE [PROFILE=<name>] [METHOD=manual] [HORIZONTAL_MOVE_Z=<value>]
-[<probe_parameter>=<value>] [<mesh_parameter>=<value>] [ADAPTIVE=1]
+[<probe_parameter>=<value>] [<mesh_parameter>=<value>] [SAVE=<0|1>] [ADAPTIVE=1]
 [ADAPTIVE_MARGIN=<value>]`: This command probes the bed using generated points
 specified by the parameters in the config. After probing, a mesh is generated
 and z-movement is adjusted according to the mesh.
 The mesh will be saved into a profile specified by the `PROFILE` parameter,
 or `default` if unspecified.
+Use `SAVE=0` to apply a full mesh without saving a profile or staging changes
+for `SAVE_CONFIG`. `SAVE` defaults to `1`.
 See the PROBE command for details on the optional probe parameters. If
 METHOD=manual is specified then the manual probing tool is activated - see the
 MANUAL_PROBE command above for details on the additional commands available
@@ -561,6 +570,18 @@ MOTION_QUEUE (as defined in an [extruder](Config_Reference.md#extruder)
 config section). If MOTION_QUEUE is an empty string then the stepper
 will be desynchronized from all extruder movement.
 
+#### SET_NOZZLE_DIAMETER
+`SET_NOZZLE_DIAMETER [EXTRUDER=<config_name>] DIAMETER=<diameter>
+[MAX_EXTRUDE_CROSS_SECTION=<area>]`: Set the nozzle diameter of the
+specified extruder (as defined in an [extruder](Config_Reference.md#extruder)
+config section). If EXTRUDER is not specified, it defaults to the active
+extruder. The maximum extrusion cross section is set to
+MAX_EXTRUDE_CROSS_SECTION (in mm^2) if given, e.g. for a purge line that
+needs more flow than the print. Otherwise it goes back to the
+`max_extrude_cross_section` from the config, or to the default for the new
+diameter (4 * DIAMETER^2) if that option isn't set. Changed settings are
+not retained on Kalico reset.
+
 ### [mixing_extruder]
 
 The following commands are available when a
@@ -839,7 +860,10 @@ software (see
 clears any error state from the micro-controller.
 
 #### HEATER_INTERRUPT
-`HEATER_INTERRUPT`: Interrupts a TEMPERATURE_WAIT command.
+`HEATER_INTERRUPT`: Interrupts active temperature waits, MPC
+calibration waits, and Python macro `wait_while`, `wait_until`, and
+`sleep` helpers. Commands started after `HEATER_INTERRUPT` are not
+affected.
 
 #### LOG_ROLLOVER
 `LOG_ROLLOVER`: Trigger a klippy.log rollover and generate a new log file.
@@ -970,14 +994,20 @@ operation of the load cell. This command can be run on both calibrated and
 uncalibrated load cells.
 
 ### LOAD_CELL_CALIBRATE
-`LOAD_CELL_CALIBRATE [LOAD_CELL=<config_name>]`: Start the guided calibration
-utility. Calibration is a 3 step process:
+`LOAD_CELL_CALIBRATE [LOAD_CELL=<config_name>] [TARE=TRUE] [SAVE=TRUE]`: 
+Start the guided calibration utility. Calibration is a 3 step process:
 1. First you remove all load from the load cell and run the `TARE` command
 1. Next you apply a known load to the load cell and run the
 `CALIBRATE GRAMS=nnn` command
 1. Finally use the `ACCEPT` command to save the results
 
 You can cancel the calibration process at any time with `ABORT`.
+
+If the `TARE` option is included `reference_tare_counts` will be set at the
+current force. The `SAVE` option also prompts you to save the value and restart
+the printer. The default is to not save the value. Use this option to home the
+load cell in a print start routine at a time when the force on the load cell is
+'zero'. E.g. after [safe_z_home] or similar safety move.
 
 ### LOAD_CELL_TARE
 `LOAD_CELL_TARE [LOAD_CELL=<config_name>]`: This works just like the tare button
@@ -1090,7 +1120,8 @@ thermal model parameters at runtime. Updated values are staged for
 SAVE_CONFIG.
 
 #### INDX_SET_PID
-`INDX_SET_PID [KP=<value>] [TI=<value>] [TD=<value>] [B=<value>]`:
+`INDX_SET_PID [KP=<value>] [TI=<value>] [TD=<value>] [B=<value>]
+[I_WINDOW=<degrees>] [I_LIMIT=<duty>]`:
 Update the PID parameters of the controller running on the toolboard.
 
 #### INDX_MEASURE_POWER
@@ -1114,7 +1145,8 @@ override.
 #### INDX_SET_IR_SENSOR_PARAMS
 `INDX_SET_IR_SENSOR_PARAMS EXPONENT=<value> OBJ_GAIN=<value>
 BRACKET_GAIN=<value>`: Override the IR sensor tuning parameters
-stored in the sensor EEPROM. These should not normally be changed.
+stored in the sensor EEPROM. EXPONENT must be above 0. These should
+not normally be changed.
 
 #### INDX_SET_CYCLE_LIMIT
 `INDX_SET_CYCLE_LIMIT LIMIT=<value>`: Limit the coil driver duty
@@ -1236,16 +1268,78 @@ corresponding settings from the
 - `MIN_TAP_QUALITY=<percent>`
 - `DECOMPRESSION_ANGLE=<angle>`
 
+### LOAD_CELL_PROBE_CALIBRATE
+`LOAD_CELL_PROBE_CALIBRATE CALIBRATION=<calibration_type> [<parameters>]`: 
+Run automated calibration routines for load cell probe parameters. All calibrations
+probe a bed mesh and save results for the current session (use `SAVE_CONFIG` to persist).
+
+Available calibration types:
+- `DRIFT_FILTER`: Calibrate drift_filter_cutoff_frequency
+- `TAP_PERFORMANCE`: Calibrate pullback_distance and decompression_angle
+
+All calibrations accept [BED_MESH_CALIBRATE](#bed_mesh_calibrate) parameters for 
+controlling mesh point generation (PROFILE, MESH_MIN, MESH_MAX, PROBE_COUNT, ALGORITHM, etc.).
+See [Load Cell Calibration](Load_Cell.md#calibration) for detailed usage and examples.
+
+#### DRIFT_FILTER Calibration
+`LOAD_CELL_PROBE_CALIBRATE CALIBRATION=DRIFT_FILTER [MAXIMUM_Z_POSITION=<pos>] 
+[MAX_Z_VELOCITY=<vel>] [APPROACH_SPEED=<speed>] [SEGMENT_DURATION=<duration>] 
+[SLOPE_PERCENTILE=<pct>] [MAX_DRIFT_RATE=<drift_rate>] 
+[MAX_CUTOFF_FREQUENCY=<freq>] [CUTOFF_INCREMENT=<inc>] [<bed_mesh_parameters>]`
+
+Calibrates the drift filter cutoff frequency by measuring force drift during slow Z 
+descents at each mesh point. The drift filter removes slow force changes caused by 
+bowden tube movement, keeping the signal centered on zero.
+
+- **MAXIMUM_Z_POSITION**: Starting height for drift measurement. If not specified, 
+  defaults to the printer's maximum Z position (the delta Z limit on delta printers).
+- **MAX_Z_VELOCITY**: Maximum speed for Z moves between points. If not specified, 
+  defaults to the kinematics `max_z_velocity`.
+- **APPROACH_SPEED**: Descent speed in mm/s during measurement (slower collects more 
+  data). The default is 10.0 or `MAX_Z_VELOCITY`, whichever is lower.
+  Values above `MAX_Z_VELOCITY` are limited to it.
+- **SEGMENT_DURATION**: Time window in seconds for drift analysis. The default is 5.0.
+- **SLOPE_PERCENTILE**: Which percentile of slopes must meet criteria (higher is 
+  stricter). The default is 99.0 (valid range: 0-100).
+- **MAX_DRIFT_RATE**: Maximum acceptable drift rate in grams/second. The 
+  default is 1.0.
+- **MAX_CUTOFF_FREQUENCY**: Upper limit for filter frequency in Hz. The default is 20.0.
+- **CUTOFF_INCREMENT**: Step size in Hz when searching for optimal frequency. The 
+  default is 0.1.
+
+See [Drift Filter Calibration](Load_Cell.md#drift-filter-calibration)
+
+#### TAP_PERFORMANCE Calibration
+`LOAD_CELL_PROBE_CALIBRATE CALIBRATION=TAP_PERFORMANCE [PULLBACK_DISTANCE=<dist>]
+[<bed_mesh_parameters>]`
+
+Optimizes the `pullback_distance` parameter by measuring actual decompression distances during 
+normal probing across the bed. Computes a safe minimum using statistical analysis:
+`(mean + 3σ) × 2.0`.
+
+Then calibrates the `decompression_angle` used by the tap quality classifier from the
+same taps. The calibration fails if any tap does not pass the quality check.
+
+- **PULLBACK_DISTANCE**: Temporary pullback distance in mm to use during calibration 
+  testing. The default is 1.0 (valid range: 0.5-2.0).
+
+See [Tap Performance Calibration](Load_Cell.md#tap-performance-calibration) and [Decompression Angle Calibration](Load_Cell.md#decompression-angle-calibration) for choosing thresholds and interpreting results.
+
 ### [manual_probe]
 
-The manual_probe module is automatically loaded.
+The manual_probe module is automatically loaded and registers a probe named
+`manual`. It becomes the default probe when no other default probe is selected.
+Use `MANUAL_PROBE` for standalone manual probing, or `PROBE=manual` to select
+it in calibration commands such as `BED_MESH_CALIBRATE`. `METHOD=manual`
+remains supported by those calibration commands. The manual probe does not
+register the standard probe commands.
 
 #### MANUAL_PROBE
-`MANUAL_PROBE [SPEED=<speed>]`: Run a helper script useful for
+`MANUAL_PROBE [PROBE=<name>] [SPEED=<speed>]`: Run a helper script useful for
 measuring the height of the nozzle at a given location. If SPEED is
 specified, it sets the speed of TESTZ commands (the default is
-5mm/s). During a manual probe, the following additional commands are
-available:
+5mm/s). The probe defaults to `manual`; use `PROBE` to select another probe.
+During a manual probe, the following additional commands are available:
 - `ACCEPT`: This command accepts the current Z position and concludes
   the manual probing tool.
 - `ABORT`: This command terminates the manual probing tool.
@@ -1255,11 +1349,16 @@ available:
   .1mm. The value may also be `+`, `-`, `++`, or `--` to move the
   nozzle up or down an amount relative to previous attempts.
 
+Manual probing waits until each point is accepted or probing is aborted before
+the calling command or macro continues. Send `TESTZ`, `ACCEPT`, and `ABORT`
+through the API (for example, a printer web interface). Commands in the same
+pseudo-TTY stream remain queued behind the waiting command.
+
 #### Z_ENDSTOP_CALIBRATE
-`Z_ENDSTOP_CALIBRATE [SPEED=<speed>]`: Run a helper script useful for
-calibrating a Z position_endstop config setting. See the MANUAL_PROBE
-command for details on the parameters and the additional commands
-available while the tool is active.
+`Z_ENDSTOP_CALIBRATE [PROBE=<name>] [SPEED=<speed>]`: Calibrate a Z
+position_endstop config setting. The probe defaults to `manual`; use `PROBE`
+to select another probe. See the MANUAL_PROBE command for details on the
+parameters and the additional commands available while the tool is active.
 
 #### Z_OFFSET_APPLY_ENDSTOP
 `Z_OFFSET_APPLY_ENDSTOP`: Take the current Z Gcode offset (aka,
@@ -1561,7 +1660,7 @@ The following commands are available when a
 see the [probe calibrate guide](Probe_Calibrate.md)).
 
 #### PROBE
-`PROBE [PROBE_SPEED=<mm/s>] [LIFT_SPEED=<mm/s>] [SAMPLES=<count>]
+`PROBE [PROBE=<name>] [PROBE_SPEED=<mm/s>] [LIFT_SPEED=<mm/s>] [SAMPLES=<count>]
 [SAMPLE_RETRACT_DIST=<mm>] [SAMPLES_TOLERANCE=<mm>]
 [SAMPLES_TOLERANCE_RETRIES=<count>] [SAMPLES_RESULT=median|average]
 [BAD_PROBE_STRATEGY=<FAIL|IGNORE|RETRY|CIRCLE>] [BAD_PROBE_RETRIES=<count>]
@@ -1570,6 +1669,8 @@ Move the nozzle downwards until the probe triggers. If any of the
 optional parameters are provided they override their equivalent
 setting in the [probe config section](Config_Reference.md#probe).
 - `HOME`: Set the value `z` to home the z axis from the probe result
+- `PROBE`: Name of probe to use for this operation. Leave out to use the 
+  default probe.
 The following optional parameters control probe quality handling (for probes
 that support quality detection): ⚠️
 - `BAD_PROBE_STRATEGY`: Strategy to use when a bad probe is detected.
@@ -1580,28 +1681,32 @@ that support quality detection): ⚠️
 - `PATTERN_SPACING`: Spacing (in mm) for the circular retry pattern when
   using CIRCLE strategy.
 
+#### LIST_PROBES
+`LIST_PROBES`: List the registered probes.
+
 #### QUERY_PROBE
-`QUERY_PROBE`: Report the current status of the probe ("triggered" or
+`QUERY_PROBE [PROBE=<name>]`: Report the current status of the probe ("triggered" or
 "open").
 
 #### PROBE_ACCURACY
-`PROBE_ACCURACY [PROBE_SPEED=<mm/s>] [SAMPLES=<count>]
+`PROBE_ACCURACY [PROBE=<name>] [PROBE_SPEED=<mm/s>] [SAMPLES=<count>]
 [SAMPLE_RETRACT_DIST=<mm>]`: Calculate the maximum, minimum, average,
 median, and standard deviation of multiple probe samples. By default,
 10 SAMPLES are taken. Otherwise the optional parameters default to
 their equivalent setting in the probe config section.
 
 #### PROBE_CALIBRATE
-`PROBE_CALIBRATE [SPEED=<speed>] [<probe_parameter>=<value>]`: Run a
-helper script useful for calibrating the probe's z_offset. See the
-PROBE command for details on the optional probe parameters. See the
+`PROBE_CALIBRATE [PROBE=<name>] [REFERENCE_PROBE=<name>]
+[SPEED=<speed>] [<probe_parameter>=<value>]`: Run a helper script useful
+for calibrating the probe's z_offset. `REFERENCE_PROBE` selects the
+reference probe, which defaults to `manual`. See the PROBE command for details on the optional probe parameters. See the
 MANUAL_PROBE command for details on the SPEED parameter and the
 additional commands available while the tool is active. Please note,
 the PROBE_CALIBRATE command uses the speed variable to move in XY
 direction as well as Z.
 
 #### Z_OFFSET_APPLY_PROBE
-`Z_OFFSET_APPLY_PROBE`: Take the current Z Gcode offset (aka,
+`Z_OFFSET_APPLY_PROBE [PROBE=<name>]`: Take the current Z Gcode offset (aka,
 babystepping), and subtract if from the probe's z_offset.  This acts
 to take a frequently used babystepping value, and "make it permanent".
 Requires a `SAVE_CONFIG` to take effect.
@@ -1634,11 +1739,12 @@ The following commands are available when a
 is enabled.
 
 #### PROBE_EDDY_CURRENT_CALIBRATE
-`PROBE_EDDY_CURRENT_CALIBRATE CHIP=<config_name>`: This starts a tool
-that calibrates the sensor resonance frequencies to corresponding Z
+`PROBE_EDDY_CURRENT_CALIBRATE CHIP=<config_name> [PROBE=<name>]`:
+This starts a tool that calibrates the sensor resonance frequencies to corresponding Z
 heights. The tool will take a couple of minutes to complete. After
 completion, use the SAVE_CONFIG command to store the results in the
-printer.cfg file.
+printer.cfg file. The reference probe defaults to `manual`; use `PROBE` to
+select another probe.
 
 #### LDC_CALIBRATE_DRIVE_CURRENT
 `LDC_CALIBRATE_DRIVE_CURRENT CHIP=<config_name>` This tool will
@@ -2314,14 +2420,60 @@ the config.
 homing (for use in e.g. non-standard homing routines) - will be reset
 automatically upon homing.
 
+#### Z_THERMAL_ADJUST_CALIBRATE
+`Z_THERMAL_ADJUST_CALIBRATE CALIBRATION=NOZZLE HEATER=<heater>
+ [COMPONENT=name] [PROBE=<probe>] [MIN_TEMP=<value>] [MAX_TEMP=<value>]
+ [MEASUREMENTS=<count>] [SOAK_TIME=<seconds>]
+ [Z_LIFT=<mm>] [Z_LIFT_SPEED=<mm/s>]`: Measures the
+thermal expansion of the nozzle and calculates the `temp_coeff` for the
+`[z_thermal_adjust]` section. The printer must be homed and the nozzle must be
+positioned over a clean spot on the bed where probing is possible.
+The command heats the nozzle from `MIN_TEMP` up to `MAX_TEMP`, and then back
+down to `MIN_TEMP` for a complete thermal cycle. It splits the temperature range
+into `MEASUREMENTS` steps. Each step starts with a pause for `SOAK_TIME`, probes
+to measure the nozzle and lifts the toolhead by `Z_LIFT` to resume heating. The
+heater is turned off when the command finishes or fails.
+A linear regression of the probe results against temperature gives the coefficient,
+which is reported and stored as the section's `temp_coeff`. Run `SAVE_CONFIG`
+to write it to the config file and restart. See also
+[Nozzle Temperature Compensation](Load_Cell.md#nozzle-temperature-compensation).
+
+- `CALIBRATION`: The type of calibration routine to run. Required. Only `NOZZLE` is currently
+supported; `FRAME` is reserved for future use.
+- `HEATER`: The name of the heater to calibrate with, typically `extruder`. Required.
+- `COMPONENT`: if multiple thermal adjustment are defined use `COMPONENT` to
+specify which one to calibrate.
+- `PROBE`: The probe to measure with, if more than one probe is configured.
+- `MIN_TEMP`: The lowest temperature to measure at. The default is 140.
+- `MAX_TEMP`: The highest temperature to measure at. It must be greater than
+`MIN_TEMP`. The default is 250.
+- `MEASUREMENTS`: The number of distinct temperatures to measure
+at between `MIN_TEMP` and `MAX_TEMP`, inclusive. The minimum is 2 and the
+default is 10. Each temperature is measured twice, once while heating and 
+once while cooling.
+- `SOAK_TIME`: Seconds to wait after the heater reaches each temperature, to
+let the nozzle and heatbreak reach thermal equilibrium. The default is 20.
+- `Z_LIFT`: Distance in mm to raise the toolhead after each probe. The default
+is 10.
+- `Z_LIFT_SPEED`: Speed in mm/s of the lift move. The default is 5.
+
+When the calculation completes the command reports the total elongation and
+temperature range measured and the resulting temperature coefficient. It also
+saves a plot of the measurements and fitted line as
+`nozzle_elongation_YYYY-MM-DD_HH-MM-SS.png` in the same directory as the
+Klipper log file, and prints a link to it (the link assumes
+[Moonraker](https://github.com/Arksine/moonraker) serves the `logs` root).
+Plotting requires `matplotlib` and a configured log file; if there is no log
+file the plot is skipped.
+
 ### ⚠️ [z_calibration]
 
 The following commands are available when a
 [z_calibration config section](Config_Reference.md#z_calibration) is enabled
 (also see the [Z-Calibration guide](Z_Calibration.md)):
-- `CALIBRATE_Z`: This calibrates the current offset between the nozzle and
+- `CALIBRATE_Z [PROBE=<probe>]`: This calibrates the current offset between the nozzle and
   the print surface.
-- `PROBE_Z_ACCURACY [PROBE_SPEED=<mm/s>] [LIFT_SPEED=<mm/s>] [SAMPLES=<count>]
+- `PROBE_Z_ACCURACY [PROBE=<probe>] [PROBE_SPEED=<mm/s>] [LIFT_SPEED=<mm/s>] [SAMPLES=<count>]
   [SAMPLE_RETRACT_DIST=<mm>]`: Calculate the maximum, minimum,
   average, median, and standard deviation of multiple probe
   samples. By default, 10 SAMPLES are taken. Otherwise the optional

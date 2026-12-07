@@ -8,6 +8,8 @@ import json
 import logging
 import math
 
+from klippy.gcode import GCodeCommand
+
 from . import probe
 from .danger_options import get_danger_options
 
@@ -28,6 +30,95 @@ PROFILE_OPTIONS = {
 
 class BedMeshError(Exception):
     pass
+
+
+def verify_mesh_algorithm(params, error, algorithms=("lagrange", "bicubic")):
+    """Validate interpolation settings, updating the selected algorithm in place.
+
+    Geometry bounds are not needed, so calibration can use this before it has
+    probe results. Callers loading saved meshes may also allow 'direct'.
+    """
+    x_pps = params["mesh_x_pps"]
+    y_pps = params["mesh_y_pps"]
+    if params["algo"] not in algorithms:
+        raise error("bed_mesh: Unknown algorithm <%s>" % (params["algo"]))
+    # Check the algorithm against the current configuration
+    max_probe_cnt = max(params["x_count"], params["y_count"])
+    min_probe_cnt = min(params["x_count"], params["y_count"])
+    if max(x_pps, y_pps) == 0:
+        # Interpolation disabled
+        params["algo"] = "direct"
+    elif params["algo"] == "lagrange" and max_probe_cnt > 6:
+        # Lagrange interpolation tends to oscillate when using more
+        # than 6 samples
+        raise error(
+            "bed_mesh: cannot exceed a probe_count of 6 when using "
+            "lagrange interpolation. Configured Probe Count: %d, %d"
+            % (params["x_count"], params["y_count"])
+        )
+    elif params["algo"] == "bicubic" and min_probe_cnt < 4:
+        if max_probe_cnt > 6:
+            raise error(
+                "bed_mesh: invalid probe_count option when using bicubic "
+                "interpolation.  Combination of 3 points on one axis with "
+                "more than 6 on another is not permitted. "
+                "Configured Probe Count: %d, %d"
+                % (params["x_count"], params["y_count"])
+            )
+        else:
+            logging.info(
+                "bed_mesh: bicubic interpolation with a probe_count of "
+                "less than 4 points detected.  Forcing lagrange "
+                "interpolation. Configured Probe Count: %d, %d"
+                % (params["x_count"], params["y_count"])
+            )
+            params["algo"] = "lagrange"
+
+
+def verify_mesh_params(params, error):
+    """Validate a complete ZMesh parameter set, including saved mesh geometry."""
+    if not all(
+        math.isfinite(v) for v in params.values() if isinstance(v, (int, float))
+    ):
+        raise error("Mesh parameters must be finite")
+    minimum_count = 2 if params["algo"] == "direct" else 3
+    if (
+        params["max_x"] <= params["min_x"]
+        or params["max_y"] <= params["min_y"]
+        or min(params["x_count"], params["y_count"]) < minimum_count
+        or min(params["mesh_x_pps"], params["mesh_y_pps"]) < 0
+        or not 0.0 <= params["tension"] <= 2.0
+    ):
+        raise error("Invalid mesh parameters")
+    if (
+        params["algo"] == "direct"
+        and max(params["mesh_x_pps"], params["mesh_y_pps"]) != 0
+    ):
+        raise error("Direct meshes require mesh_pps: 0")
+    verify_mesh_algorithm(params, error, ("lagrange", "bicubic", "direct"))
+
+
+def pad_round_mesh(probed_matrix, x_count, error):
+    """Pad centered circular mesh rows in place by repeating their edge samples.
+
+    Each row must contain an odd number of samples. The caller validates the
+    final matrix dimensions before building a ZMesh.
+    """
+    for row in probed_matrix:
+        row_size = len(row)
+        if not row_size & 1:
+            # an even number of points in a row shouldn't be possible
+            msg = "bed_mesh: incorrect number of points sampled on X\n"
+            msg += "Probed Table:\n"
+            msg += str(probed_matrix)
+            raise error(msg)
+        buf_cnt = (x_count - row_size) // 2
+        if buf_cnt == 0:
+            continue
+        left_buffer = [row[0]] * buf_cnt
+        right_buffer = [row[row_size - 1]] * buf_cnt
+        row[0:0] = left_buffer
+        row.extend(right_buffer)
 
 
 # PEP 485 isclose()
@@ -290,6 +381,11 @@ class BedMesh:
                     )
         self.last_position[:] = newpos
 
+    def generate_points(
+        self, gcmd: GCodeCommand, profile_name: str = "default"
+    ):
+        return self.bmc.generate_points(gcmd, profile_name)
+
     def get_status(self, eventtime=None):
         return self.status
 
@@ -489,6 +585,7 @@ class BedMeshCalibrate:
         self._init_mesh_config(config)
         self._generate_points(config.error)
         self._profile_name = "default"
+        self._save_profile = True
         self.probe_helper = probe.ProbePointsHelper(
             config,
             self.probe_finalize,
@@ -622,9 +719,9 @@ class BedMeshCalibrate:
 
     def print_generated_points(self, print_func, truncate=False):
         x_offset = y_offset = 0.0
-        probe = self.printer.lookup_object("probe", None)
-        if probe is not None:
-            x_offset, y_offset = probe.get_offsets()[:2]
+        pprobe = probe.ProbeList.get_list(self.printer).get_default_probe()
+        if pprobe is not None:
+            x_offset, y_offset = pprobe.get_offsets()[:2]
         print_func(
             "bed_mesh: generated points\nIndex |  Tool Adjusted  |   Probe"
         )
@@ -741,44 +838,7 @@ class BedMeshCalibrate:
         self._verify_algorithm(config.error)
 
     def _verify_algorithm(self, error):
-        params = self.mesh_config
-        x_pps = params["mesh_x_pps"]
-        y_pps = params["mesh_y_pps"]
-        if params["algo"] not in self.ALGOS:
-            raise error(
-                "bed_mesh: Unknown algorithm <%s>" % (self.mesh_config["algo"])
-            )
-        # Check the algorithm against the current configuration
-        max_probe_cnt = max(params["x_count"], params["y_count"])
-        min_probe_cnt = min(params["x_count"], params["y_count"])
-        if max(x_pps, y_pps) == 0:
-            # Interpolation disabled
-            self.mesh_config["algo"] = "direct"
-        elif params["algo"] == "lagrange" and max_probe_cnt > 6:
-            # Lagrange interpolation tends to oscillate when using more
-            # than 6 samples
-            raise error(
-                "bed_mesh: cannot exceed a probe_count of 6 when using "
-                "lagrange interpolation. Configured Probe Count: %d, %d"
-                % (self.mesh_config["x_count"], self.mesh_config["y_count"])
-            )
-        elif params["algo"] == "bicubic" and min_probe_cnt < 4:
-            if max_probe_cnt > 6:
-                raise error(
-                    "bed_mesh: invalid probe_count option when using bicubic "
-                    "interpolation.  Combination of 3 points on one axis with "
-                    "more than 6 on another is not permitted. "
-                    "Configured Probe Count: %d, %d"
-                    % (self.mesh_config["x_count"], self.mesh_config["y_count"])
-                )
-            else:
-                logging.info(
-                    "bed_mesh: bicubic interpolation with a probe_count of "
-                    "less than 4 points detected.  Forcing lagrange "
-                    "interpolation. Configured Probe Count: %d, %d"
-                    % (self.mesh_config["x_count"], self.mesh_config["y_count"])
-                )
-                params["algo"] = "lagrange"
+        verify_mesh_algorithm(self.mesh_config, error, self.ALGOS)
 
     def set_adaptive_mesh(self, gcmd):
         if not gcmd.get_int("ADAPTIVE", 0):
@@ -967,8 +1027,8 @@ class BedMeshCalibrate:
         need_cfg_update |= self.set_adaptive_mesh(gcmd)
         probe_method = gcmd.get("METHOD", "automatic")
 
+        self._verify_algorithm(gcmd.error)
         if need_cfg_update:
-            self._verify_algorithm(gcmd.error)
             self._generate_points(gcmd.error, probe_method)
             pts = self._get_adjusted_points()
             self.probe_helper.update_probe_points(pts, 3)
@@ -998,14 +1058,21 @@ class BedMeshCalibrate:
             adj_pts.append(self.zero_ref_pos)
         return adj_pts
 
+    def generate_points(
+        self, gcmd: GCodeCommand, profile_name: str = "default"
+    ):
+        self._profile_name = gcmd.get("PROFILE", profile_name)
+        if not self._profile_name.strip():
+            raise gcmd.error("Value for parameter 'PROFILE' must be specified")
+        self._save_profile = bool(gcmd.get_int("SAVE", 1, minval=0, maxval=1))
+        self.bedmesh.set_mesh(None)
+        self.update_config(gcmd)
+        return self._get_adjusted_points()
+
     cmd_BED_MESH_CALIBRATE_help = "Perform Mesh Bed Leveling"
 
     def cmd_BED_MESH_CALIBRATE(self, gcmd):
-        self._profile_name = gcmd.get("PROFILE", "default")
-        if not self._profile_name.strip():
-            raise gcmd.error("Value for parameter 'PROFILE' must be specified")
-        self.bedmesh.set_mesh(None)
-        self.update_config(gcmd)
+        self.generate_points(gcmd)
         self.probe_helper.start_probe(gcmd)
 
     def probe_finalize(self, offsets, positions):
@@ -1104,21 +1171,7 @@ class BedMeshCalibrate:
 
         if self.radius is not None:
             # round bed, extrapolate probed values to create a square mesh
-            for row in probed_matrix:
-                row_size = len(row)
-                if not row_size & 1:
-                    # an even number of points in a row shouldn't be possible
-                    msg = "bed_mesh: incorrect number of points sampled on X\n"
-                    msg += "Probed Table:\n"
-                    msg += str(probed_matrix)
-                    raise self.gcode.error(msg)
-                buf_cnt = (x_cnt - row_size) // 2
-                if buf_cnt == 0:
-                    continue
-                left_buffer = [row[0]] * buf_cnt
-                right_buffer = [row[row_size - 1]] * buf_cnt
-                row[0:0] = left_buffer
-                row.extend(right_buffer)
+            pad_round_mesh(probed_matrix, x_cnt, self.gcode.error)
 
         #  make sure that the x-axis is the correct length
         for row in probed_matrix:
@@ -1143,7 +1196,7 @@ class BedMeshCalibrate:
             z_mesh.set_zero_reference(*self.zero_ref_pos)
         self.bedmesh.set_mesh(z_mesh)
         self.gcode.respond_info("Mesh Bed Leveling Complete")
-        if self._profile_name is not None:
+        if self._save_profile and self._profile_name is not None:
             self.bedmesh.save_profile(self._profile_name)
 
     def _dump_points(self, probed_pts, corrected_pts, offsets):
@@ -1421,7 +1474,7 @@ class ZMesh:
         return constrain(t, 0.0, 1.0), idx
 
     def _sample_direct(self, z_matrix):
-        self.mesh_matrix = z_matrix
+        self.mesh_matrix = [y[:] for y in z_matrix]
 
     def _sample_lagrange(self, z_matrix):
         x_mult = self.x_mult

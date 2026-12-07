@@ -320,7 +320,8 @@ position_max:
 #   Distance to backoff (in mm) before homing a second time during
 #   homing. If `use_sensorless_homing` is false, this setting can be set
 #   to zero to disable the second home. If `use_sensorless_homing` is
-#   true, this setting can be > 0 to backoff after homing. The default
+#   true, this setting can be > 0 to backoff after homing (physical
+#   endstops stay on the endstop after the final touch). The default
 #   is 5mm.
 #homing_retract_speed:
 #   Speed to use on the retract move after homing in case this should
@@ -1155,6 +1156,16 @@ control:
 #   not recommended to set this unless there is an electrical
 #   requirement to switch the heater faster than 10 times a second.
 #   The default is 0.100 seconds.
+#hardware_pwm: False
+#   Enable this to use hardware PWM instead of software PWM for the heater.
+#   Generally speaking, the 10Hz is duty cycle acceptable for most scenarios,
+#   but there are cases where a higher frequency is desired. For example,
+#   a low PWM frequency can interfere with the load_cell_probe sensor
+#   readings when the load cell is close to the heater. In the case that
+#   a higher PWM frequency is required, it is recommended to use hardware PWM.
+#   When using hardware PWM the actual cycle time is constrained by the
+#   implementation and may be significantly different than the requested
+#   cycle_time. The default is False.
 #lost_update_tolerance: 2
 #   Maximum number of consecutive sensor lost samples that can be
 #   recovered from.
@@ -1171,10 +1182,9 @@ max_temp:
 #   heater and sensor hardware failures. Set this range just wide
 #   enough so that reasonable temperatures do not result in an error.
 #   These parameters must be provided.
-per_move_pressure_advance: False
-#   If true, uses pressure advance constant from trapq when processing moves
-#   This causes changes to pressure advance be taken into account immediately,
-#   for all moves in the current queue, rather than ~250ms later once the queue gets flushed
+#per_move_pressure_advance: False
+#   Deprecated. Pressure advance changes are always applied at the time
+#   they are requested, so this option no longer has any effect.
 #
 #   If: control: dual_loop_pid
 #inner_sensor_name:
@@ -2458,6 +2468,36 @@ main printer config file. Wildcards may also be used (eg,
 [include my_other_config.cfg]
 ```
 
+Variables may be passed to an include by listing them below the include
+line. The included file is then rendered as a Jinja2 template, using
+`{! !}` for expressions and `{!% %!}` for statements (so they don't clash
+with the `{ }` / `{% %}` templates used by gcode macros). The variables
+are also available to any file it includes. A file included without
+variables is read as-is. Referencing a variable that was not passed is
+an error.
+
+```
+[include toolhead_board.cfg]
+mcu_name: toolhead0
+mcu_serial: /dev/serial/by-id/usb-Klipper_rp2040_toolhead0
+
+[include toolhead_board.cfg]
+mcu_name: toolhead1
+mcu_serial: /dev/serial/by-id/usb-Klipper_rp2040_toolhead1
+```
+
+Where `toolhead_board.cfg` contains:
+
+```
+[mcu {! mcu_name !}]
+serial: {! mcu_serial !}
+
+{!% if mcu_name == "toolhead0" %!}
+[fan_generic {! mcu_name !}_fan]
+pin: {! mcu_name !}:gpio13
+{!% endif %!}
+```
+
 ### [duplicate_pin_override]
 
 This tool allows a single micro-controller pin to be defined multiple
@@ -2483,12 +2523,13 @@ pins:
 Z height probe. One may define this section to enable Z height probing
 hardware. When this section is enabled, PROBE and QUERY_PROBE extended
 [g-code commands](G-Codes.md#probe) become available. Also, see the
-[probe calibrate guide](Probe_Calibrate.md). The probe section also
-creates a virtual "probe:z_virtual_endstop" pin. One may set the
-stepper_z endstop_pin to this virtual pin on cartesian style printers
-that use the probe in place of a z endstop. If using
-"probe:z_virtual_endstop" then do not define a position_endstop in the
-stepper_z config section.
+[probe calibrate guide](Probe_Calibrate.md). The probe section, and all
+other probe types, also create virtual endstops by the name of
+`<probe name>:z_virtual_endstop`. The default probe additionally registers
+itself as `probe:z_virtual_endstop`. One may set the stepper_z endstop_pin
+to such a virtual pin on cartesian style printers that use the probe in
+place of a z endstop. If using "probe:z_virtual_endstop" then do not define
+a position_endstop in the stepper_z config section.
 
 ```
 [probe]
@@ -2536,6 +2577,11 @@ z_offset:
 #   not obtained in the given number of retries then an error is
 #   reported. The default is zero which causes an error to be reported
 #   on the first sample that exceeds samples_tolerance.
+#register_as_probe: True
+#   If this probe should be automatically registered as the default one.
+#   Defaults to true. When using multiple probes, only a single probe is
+#   allowed to register as the default, and all other probe configuration
+#   blocks must set this to false.
 #activate_gcode:
 #   A list of G-Code commands to execute prior to each probe attempt.
 #   See docs/Command_Templates.md for G-Code format. This may be
@@ -2583,6 +2629,14 @@ z_offset:
 #   0 will disable scrubbing. The default is 0.
 ```
 
+It is also possible to create named probes.
+```
+[probe named_probe]
+# All options from [probe] are accepted.
+```
+At most one probe may set `register_as_probe: True`. If an unnamed `[probe]`
+is present, no other probe may set `register_as_probe: True`.
+
 ### [nozzle_cleanup]
 
 Enables the [NOZZLE_CLEANUP](G-Codes.md#nozzle_cleanup) gcode command. This 
@@ -2599,7 +2653,8 @@ quality detection, such as the [load_cell_probe](#load_cell_probe).
 #   Number of probe locations along the X axis. Can be negative. Default is 10.
 #pattern_y: 4
 #   Number of probe locations along the Y axis. Can be negative. Default is 4.
-#
+#probe:
+#   Probe to use, if not the default probe.
 #These config values are inherited from [probe] if not specified:
 #speed:
 #lift_speed:
@@ -2665,6 +2720,7 @@ control_pin:
 #samples_result:
 #samples_tolerance:
 #samples_tolerance_retries:
+#register_as_probe:
 #   See the "probe" section for information on these parameters.
 ```
 
@@ -2775,6 +2831,7 @@ detach_position: 0,0,0
 #samples_result:
 #samples_tolerance:
 #samples_tolerance_retries:
+#register_as_probe:
 #activate_gcode:
 #deactivate_gcode:
 #   See the "probe" section for information on these parameters.
@@ -2828,6 +2885,7 @@ z_offset:
 #samples_result:
 #samples_tolerance:
 #samples_tolerance_retries:
+#register_as_probe:
 #activate_gcode:
 #deactivate_gcode:
 #deactivate_on_each_sample:
@@ -2851,6 +2909,10 @@ sensor_type: ldc1612
 #intb_pin:
 #   MCU gpio pin connected to the ldc1612 sensor's INTB pin (if
 #   available). The default is to not use the INTB pin.
+#amplitude_errors: both
+#   Controls the amplitude related errors that will register as sensor failure.
+#   Valid options are: none, low, high, both. Defaults to both, meaning
+#   any amplitude related errors register as sensor failure.
 #z_offset:
 #   The nominal distance (in mm) between the nozzle and bed that a
 #   probing attempt should stop at. This parameter must be provided.
@@ -2871,83 +2933,66 @@ sensor_type: ldc1612
 #samples_result:
 #samples_tolerance:
 #samples_tolerance_retries:
+#register_as_probe:
 #   See the "probe" section for information on these parameters.
 ```
 
 ### [axis_twist_compensation]
 
-A tool to compensate for inaccurate probe readings due to twist in X or Y
-gantry. See the [Axis Twist Compensation Guide](Axis_Twist_Compensation.md)
-for more detailed information regarding symptoms, configuration and setup.
+Compensates position-dependent probe errors using a two-dimensional mesh.
+See the [Axis Twist Compensation Guide](Axis_Twist_Compensation.md).
 
 ```
 [axis_twist_compensation]
+#   Shared calibration settings. A named section may override these settings.
+#reference_probe: manual
+#   Default reference probe, overridable with REFERENCE_PROBE on the command.
+mesh_min: 20, 20
+mesh_max: 180, 180
+#   Physical bed coordinates to measure with both probes.
+#   Both probes must be able to reach the entire calibration area.
+#probe_count: 3, 3
+#   Number of samples on each axis; at least 3 per axis.
+#mesh_radius:
+#mesh_origin: 0, 0
+#round_probe_count: 5
+#   For circular meshes, specify mesh_radius instead of mesh_min/mesh_max.
+#   round_probe_count replaces probe_count and must be odd and at least 3.
+#mesh_pps: 2, 2
+#algorithm: lagrange
+#bicubic_tension: 0.2
+#   Interpolation settings follow bed_mesh rules. Algorithms are lagrange
+#   or bicubic. mesh_pps: 0 disables interpolation between measured samples.
 #speed: 50
-#   The speed (in mm/s) of non-probing moves during the calibration.
-#   The default is 50.
 #horizontal_move_z: 5
-#   The height (in mm) that the head should be commanded to move to
-#   just prior to starting a probe operation. The default is 5.
-calibrate_start_x: 20
-#   Defines the minimum X coordinate of the calibration
-#   This should be the X coordinate that positions the nozzle at the starting
-#   calibration position.
-calibrate_end_x: 200
-#   Defines the maximum X coordinate of the calibration
-#   This should be the X coordinate that positions the nozzle at the ending
-#   calibration position.
-calibrate_y: 112.5
-#   Defines the Y coordinate of the calibration
-#   This should be the Y coordinate that positions the nozzle during the
-#   calibration process. This parameter is recommended to
-#   be near the center of the bed
+#   Non-probing movement speed (mm/s) and clearance height (mm).
+#horizontal_z_clearance:
+#   Optional lift distance relative to the previous measured position.
 
-# For Y-axis twist compensation, specify the following parameters:
-calibrate_start_y: ...
-#   Defines the minimum Y coordinate of the calibration
-#   This should be the Y coordinate that positions the nozzle at the starting
-#   calibration position for the Y axis. This parameter must be provided if
-#   compensating for Y axis twist.
-calibrate_end_y: ...
-#   Defines the maximum Y coordinate of the calibration
-#   This should be the Y coordinate that positions the nozzle at the ending
-#   calibration position for the Y axis. This parameter must be provided if
-#   compensating for Y axis twist.
-calibrate_x: ...
-#   Defines the X coordinate of the calibration for Y axis twist compensation
-#   This should be the X coordinate that positions the nozzle during the
-#   calibration process for Y axis twist compensation. This parameter must be
-#   provided and is recommended to be near the center of the bed.
-
-# The following parameters are automatically saved by SAVE_CONFIG after
-# running AXIS_TWIST_COMPENSATION_CALIBRATE and typically should not be
-# manually modified. Note: if z_compensations is set, compensation_start_x
-# and compensation_end_x must also be set. Similarly, zy_compensations
-# requires compensation_start_y and compensation_end_y.
-#z_compensations:
-#   A comma-separated list of Z offset compensation values for X-axis twist.
-#   These represent Z adjustments at evenly-spaced points from
-#   compensation_start_x to compensation_end_x. Generated automatically
-#   during X-axis calibration. Requires compensation_start_x and
-#   compensation_end_x to be set. The default is an empty list.
-#compensation_start_x:
-#   The starting X coordinate for X-axis twist compensation.
-#   Set automatically during calibration. The default is unset.
-#compensation_end_x:
-#   The ending X coordinate for X-axis twist compensation.
-#   Set automatically during calibration. The default is unset.
-#zy_compensations:
-#   A comma-separated list of Z offset compensation values for Y-axis twist.
-#   Similar to z_compensations but for the Y axis. Generated automatically
-#   during Y-axis calibration (AXIS=Y). Requires compensation_start_y and
-#   compensation_end_y to be set. The default is an empty list.
-#compensation_start_y:
-#   The starting Y coordinate for Y-axis twist compensation.
-#   Set automatically during Y-axis calibration. The default is unset.
-#compensation_end_y:
-#   The ending Y coordinate for Y-axis twist compensation.
-#   Set automatically during Y-axis calibration. The default is unset.
+#[axis_twist_compensation probe_name]
+#reference_probe: another_probe
+#   Optional per-target overrides. Use a name from LIST_PROBES.
 ```
+
+Calibration creates or updates `[axis_twist_compensation <target>]` with its
+layout settings, selected `reference_probe`, `version`, `points`, and saved
+mesh geometry (`min_x`, `max_x`, `min_y`, `max_y`, `x_count`, `y_count`,
+`mesh_x_pps`, `mesh_y_pps`, `algo`, and `tension`). Saved mesh data should not
+be edited manually. Its geometry is independent of settings for the next
+calibration. A `[bed_mesh]` section is not required.
+
+Existing `z_compensations` / `zy_compensations` arrays and their
+`compensation_start_x`, `compensation_end_x`, `compensation_start_y`, and
+`compensation_end_y` bounds remain accepted in the base section. They are
+converted to a mesh covering the machine's XY work area for the default
+probe, only if that probe has no existing calibration. Values outside the
+old sample range are generated using the original linear formula. This
+conversion requires no movement and does not write new configuration.
+
+Old `calibrate_start_x`, `calibrate_end_x`, `calibrate_y`,
+`calibrate_start_y`, `calibrate_end_y`, and `calibrate_x` settings are
+obsolete. They do not select a calibration area. Configure mesh settings
+before running a new calibration; only full-mesh calibration is supported.
 
 ### ⚠️ [z_calibration]
 
@@ -3368,6 +3413,7 @@ target temperature.
 #pid_Ki:
 #pid_Kd:
 #pwm_cycle_time:
+#hardware_pwm:
 #lost_update_tolerance:
 #min_temp:
 #max_temp:
@@ -4539,6 +4585,9 @@ sense_resistor:
 #   "sensorless homing". (Be sure to also set driver_SGT to an
 #   appropriate sensitivity value.) The default is to not enable
 #   sensorless homing.
+#   If no diag pin is specified, the virtual_endstop is still available
+#   and the micro-controller polls the stallguard flag over SPI instead.
+#   See the TMC_Drivers.md document for details.
 ```
 
 ### [tmc2208]
@@ -4921,6 +4970,9 @@ run_current:
 #   "sensorless homing". (Be sure to also set driver_SGT OR driver_SG4_THRS
 #   to an appropriate sensitivity value.) The default is to not enable
 #   sensorless homing.
+#   If no diag pin is specified, the virtual_endstop is still available
+#   and the micro-controller polls the stallguard flag over SPI instead.
+#   See the TMC_Drivers.md document for details.
 ```
 
 ### [tmc5160]
@@ -5075,7 +5127,92 @@ sense_resistor:
 #   "sensorless homing". (Be sure to also set driver_SGT to an
 #   appropriate sensitivity value.) The default is to not enable
 #   sensorless homing.
+#   If no diag pin is specified, the virtual_endstop is still available
+#   and the micro-controller polls the stallguard flag over SPI instead.
+#   See the TMC_Drivers.md document for details.
 ```
+
+### [tmc5262]
+
+Configure a TMC5262 stepper motor driver via SPI. Define a section with a
+"tmc5262" prefix followed by the name of the corresponding stepper
+(for example, "[tmc5262 stepper_x]").
+
+This implementation supports SpreadCycle with a physical endstop.
+
+```
+[tmc5262 stepper_x]
+cs_pin:
+#   The pin connected to the driver's chip select input. This parameter
+#   must be provided.
+#spi_speed:
+#spi_bus:
+#spi_software_sclk_pin:
+#spi_software_mosi_pin:
+#spi_software_miso_pin:
+#   See the "common SPI settings" section.
+#chain_position:
+#chain_length:
+#   See the tmc5160 section for SPI daisy chain settings.
+#interpolate: True
+#   Enable interpolation to 256 microsteps. The default is True.
+run_current:
+#   Motor current in amps RMS. This parameter must be provided.
+#   Klipper selects the smallest hardware current range that fits this
+#   value. SET_TMC_CURRENT is limited to that range; configure a higher
+#   run_current and restart to select a larger range if needed.
+#hold_current:
+#   Current in amps RMS when the motor is not moving. The default is
+#   run_current. Setting a separate hold_current is not recommended;
+#   see TMC_Drivers.md.
+#home_current:
+#   The amount of current (in amps RMS) to configure the driver to use
+#   during homing procedures. The default is to not reduce the current.
+#current_change_dwell_time:
+#   The amount of time (in seconds) to wait after changing homing current.
+#   The default is 0.5 seconds.
+#rref: 12000
+#   Resistance in ohms of the reference resistor between REF and GND.
+#   Obtain this value from the driver board documentation or schematic.
+#   The default is 12000. The driver uses integrated current sensing,
+#   not an external sense resistor.
+#driver_MSLUT0: 2863314260
+#driver_MSLUT1: 1251300522
+#driver_MSLUT2: 608774441
+#driver_MSLUT3: 269500962
+#driver_MSLUT4: 4227858431
+#driver_MSLUT5: 3048961917
+#driver_MSLUT6: 1227445590
+#driver_MSLUT7: 4211234
+#driver_W0: 2
+#driver_W1: 1
+#driver_W2: 1
+#driver_W3: 1
+#driver_X1: 128
+#driver_X2: 255
+#driver_X3: 255
+#driver_START_SIN: 0
+#driver_START_SIN90: 247
+#driver_OFFSET_SIN90: 0
+#   See the tmc2240 section for Microstep Table settings.
+#driver_MULTISTEP_FILT: True
+#driver_IHOLDDELAY: 7
+#driver_IRUNDELAY: 4
+#driver_TPOWERDOWN: 10
+#driver_TBL: 2
+#driver_TOFF: 3
+#driver_HEND: 2
+#driver_HSTRT: 5
+#driver_FD3: 0
+#driver_DISFDCC: 0
+#driver_TPFD: 4
+#driver_CHM: 0
+#driver_SLOPE_CONTROL: 3
+#   Set the corresponding register field during driver configuration.
+#   See the TMC5262 datasheet for field definitions. The defaults are
+#   shown above.
+```
+
 
 ## Run-time stepper motor current configuration
 
@@ -5953,6 +6090,31 @@ sensor_type:
 #   decreasing force value when placed under load.
 ```
 
+#### CS1237
+
+The CS1237 sensor backend supports both `[load_cell]` and
+`[load_cell_probe]`.
+
+```
+[load_cell my_cs1237]
+sensor_type: cs1237
+sclk_pin:
+#   The pin connected to the CS1237 clock line. This parameter must be
+#   provided.
+dout_pin:
+#   The pin connected to the bidirectional CS1237 DOUT line. This parameter
+#   must be provided.
+#sample_rate: 640
+#   Valid values for sample_rate are 10, 40, 640, or 1280. The default is 640.
+#gain: 128
+#   Valid values for gain are 1, 2, 64, or 128. The default is 128.
+#reference_output: True
+#   Enable the CS1237 REFO reference output. The default is True.
+```
+
+Both pins must be on the same MCU. DOUT is bidirectional during
+configuration.
+
 #### HX711
 This is a 24 bit low sample rate chip using "bit-bang" communications. It is
 suitable for filament scales.
@@ -6140,7 +6302,10 @@ sensor_type:
 #drift_filter_cutoff_frequency: 0.8
 #   Enable optional continuous taring while homing & probing to reject drift.
 #   The value is a frequency, in Hz, below which drift will be ignored. This
-#   option requires the SciPy library. Default: None
+#   option requires the SciPy library. Can be automatically calibrated using 
+#   `LOAD_CELL_PROBE_CALIBRATE CALIBRATION=DRIFT_FILTER`. 
+#   See [Drift Filter Calibration](Load_Cell.md#drift-filter-calibration).
+#   Default: None
 #drift_filter_delay: 2
 #   The delay, or 'order', of the drift filter. This controls the number of
 #   samples required to make a trigger detection. Can be 1 or 2, the default
@@ -6174,8 +6339,10 @@ sensor_type:
 #   The distance in mm to slowly raise the probe to perform precise Z=0
 #   measurments. This move occurs immediately after the probe detects contact.
 #   The distance needs to be approximatly 2x the distance required for the probe
-#   to break contact with the bed. Valid range is 0.01 to 2.0 mm.
-#   The default is 0.2 mm.
+#   to break contact with the bed. Can be automatically calibrated using
+#   `LOAD_CELL_PROBE_CALIBRATE CALIBRATION=TAP_PERFORMANCE`.
+#   See [Tap Performance Calibration](Load_Cell.md#tap-performance-calibration).
+#   Valid range is 0.01 to 2.0 mm. The default is 0.2 mm.
 #pullback_speed:
 #   The speed in mm/s for the pullback move after probe trigger. Valid range is
 #   0.1 to 1.0 mm/s. The default is set to 1 micron (0.001mm) per sensor sample.
@@ -6189,7 +6356,9 @@ sensor_type:
 #   The average angle of the decompression line for clean taps. The further the
 #   measured decompression angle is from this angle, the worse its tap quality score.
 #   There is no default, this must be measured. It is a number in degrees
-#   between 0 and 90.
+#   between 0 and 90. This will be automatically calibrated using
+#   `LOAD_CELL_PROBE_CALIBRATE CALIBRATION=TAP_PERFORMANCE`.
+#   See [Decompression Angle Calibration](Load_Cell.md#decompression-angle-calibration).
 #max_approach_force: 50
 #max_departure_force: 25
 #max_baseline_force_delta: 25
@@ -6203,6 +6372,7 @@ sensor_type:
 #samples_result:
 #samples_tolerance:
 #samples_tolerance_retries:
+#register_as_probe:
 #activate_gcode:
 #deactivate_gcode:
 #   See the "[probe]" section for a description of the above parameters.
@@ -6239,9 +6409,11 @@ mcu:
 #   used by the thermal model to compensate for part cooling airflow.
 #   Set to an empty string to disable.
 #pid_kp: 4.0
-#pid_ti: 0.0
+#pid_ti: 0.2
 #pid_td: 0.0
 #pid_b: 1.0
+#pid_i_window: 0.2
+#pid_i_limit: 0.5
 #   Parameters for the PID controller running on the toolboard. The
 #   defaults should work for most setups.
 #max_temp_nozzle: 305.0
@@ -6293,8 +6465,9 @@ mcu:
 #ir_sensor_obj_gain:
 #ir_sensor_bracket_gain:
 #   Override the IR sensor tuning parameters stored in the sensor
-#   EEPROM. All three must be provided if any is given. These should
-#   not normally be set.
+#   EEPROM. All three must be provided if any is given, and
+#   ir_sensor_exponent must be above 0. These should not normally be
+#   set.
 ```
 
 ### [sx1509]

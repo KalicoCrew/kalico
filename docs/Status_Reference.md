@@ -19,6 +19,18 @@ The following information is available in
   angle sensor is a tle5012b chip and if measurements are in progress
   (otherwise it reports `None`).
 
+## axis_twist_compensation
+
+The following information is available in
+[axis_twist_compensation probe_name](Config_Reference.md#axis_twist_compensation)
+objects:
+
+- `probe`, `reference_probe`: The target and reference probe names. The reference
+  is `None` for manual calibration.
+- `calibrating`: True while this probe's calibration is in progress.
+- `mesh_matrix`, `mesh_params`: The active compensation mesh and its geometry
+  and interpolation settings. Empty when no map has been calibrated or loaded.
+
 ## bed_mesh
 
 The following information is available in the
@@ -170,6 +182,14 @@ The following information is available in the
 - `excluded_objects`: An array of strings listing the names of excluded objects.
 - `current_object`: The name of the object currently being printed.
 
+## extruder
+
+The following information is available for
+[extruder](Config_Reference.md#extruder) objects, in addition to the
+[heater](#heater) and [extruder_stepper](#extruder_stepper) fields:
+- `nozzle_diameter`: The current nozzle diameter, as set in the config or
+  by [SET_NOZZLE_DIAMETER](G-Codes.md#set_nozzle_diameter).
+
 ## extruder_stepper
 
 The following information is available for extruder_stepper objects (as well as
@@ -237,12 +257,6 @@ The following information is available in the
 The following information is available in the `gcode` object:
 - `commands`: Returns a list of all currently available commands. For each
   command, if a help string is defined it will also be provided.
-
-## gcode_button
-
-The following information is available in
-[gcode_button some_name](Config_Reference.md#gcode_button) objects:
-- `state`: The current button state returned as "PRESSED" or "RELEASED"
 
 ## gcode_button
 
@@ -340,6 +354,9 @@ is always available):
 - `printing_time`: The amount of time (in seconds) the printer has
   been in the "Printing" state (as tracked by the idle_timeout
   module).
+- `idle_timeout`: The current 'timeout' (in seconds)
+   to wait for the gcode to be triggered.
+   (as set by [SET_IDLE_TIMEOUT](G-Codes.md#set_idle_timeout))
 
 ## indx
 
@@ -368,8 +385,11 @@ The following information is available for each `[load_cell name]`:
 - 'is_calibrated': True/False is the load cell calibrated
 - 'counts_per_gram': The number of raw sensor counts that equals 1 gram of force
 - 'reference_tare_counts': The reference number of raw sensor counts for 0 force
+- 'reference_tare_counts_per_channel': The reference number of raw sensor counts for 0 force as an array, one entry per channel
 - 'tare_counts': The current number of raw sensor counts for 0 force
+- 'tare_counts_per_channel': The current number of raw sensor counts for 0 force as an array, one entry per channel
 - 'force_g': The force in grams, averaged over the last polling period.
+- 'force_g_per_channel': The force in grams, averaged over the last polling period, one entry per channel
 - 'min_force_g': The minimum force in grams, over the last polling period.
 - 'max_force_g': The maximum force in grams, over the last polling period.
 
