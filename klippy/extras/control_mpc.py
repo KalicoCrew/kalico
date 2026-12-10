@@ -3,6 +3,9 @@ import math
 
 AMBIENT_TEMP = 25.0
 PIN_MIN_TIME = 0.100
+# Heater output must stay clipped (off or full) this long before ambient
+# learning pauses, so brief clips from sensor noise cannot bias it.
+AMBIENT_CLIP_TIME = 1.0
 
 FILAMENT_TEMP_SRC_AMBIENT = "ambient"
 FILAMENT_TEMP_SRC_FIXED = "fixed"
@@ -24,6 +27,7 @@ class ControlMPC:
         self.state_ambient_temp = AMBIENT_TEMP
 
         self.last_power = 0.0
+        self.clipped_time = 0.0
         self.last_loss_ambient = 0.0
         self.last_loss_filament = 0.0
         self.last_time = 0.0
@@ -267,10 +271,10 @@ class ControlMPC:
             if temp != 0.0:
                 self.state_ambient_temp = temp
                 self.want_ambient_refresh = False
-        # Learn ambient while the heater output is not clipped (last_power
-        # is in watts) or the block temperature is steady.
+        # Learn ambient unless the heater output has stayed clipped, as in
+        # heat-up and cool-down, and the block temperature is not steady.
         if (
-            0.0 < self.last_power < self.heater_max_power
+            self.clipped_time <= AMBIENT_CLIP_TIME
             or abs(expected_block_dT + adjustment_dT)
             < self.const_steady_state_rate * dt
         ):
@@ -337,6 +341,10 @@ class ControlMPC:
         #     extrude_speed_next,
         # )
 
+        if 0.0 < power < self.heater_max_power:
+            self.clipped_time = 0.0
+        else:
+            self.clipped_time += dt
         self.last_power = power
         self.last_loss_ambient = loss_ambient
         self.last_loss_filament = loss_filament

@@ -1,4 +1,4 @@
-"""MPC learns ambient while the heater output is not clipped."""
+"""MPC ambient learning pauses only while the heater output stays clipped."""
 
 from types import SimpleNamespace
 
@@ -24,27 +24,40 @@ PROFILE = {
     "cooling_fan": None,
     "fan_ambient_transfer": [],
 }
+PERIOD = 0.3
 
 
-@pytest.mark.parametrize(
-    "last_power, learns",
-    [(20.0, True), (40.0, False), (0.0, False)],
-    ids=["partial", "full", "off"],
-)
-def test_ambient_learning_follows_heater_output(last_power, learns):
+def make_mpc():
+    reactor = SimpleNamespace(register_async_callback=lambda callback: None)
     heater = SimpleNamespace(
         get_max_power=lambda: 1.0,
         set_pwm=lambda read_time, value: None,
-        printer=SimpleNamespace(get_reactor=lambda: None),
+        printer=SimpleNamespace(get_reactor=lambda: reactor),
     )
-    mpc = control_mpc.ControlMPC(
+    return control_mpc.ControlMPC(
         PROFILE, heater, load_clean=True, register=False
     )
-    mpc.last_power = last_power
+
+
+@pytest.mark.parametrize(
+    "clipped_updates, learns",
+    [(0, True), (1, True), (5, False)],
+    ids=["partial", "brief-clip", "held-clip"],
+)
+def test_ambient_learning_pauses_only_on_held_clip(clipped_updates, learns):
+    mpc = make_mpc()
+    read_time = 10.0
+    # A small target above the block asks for partial (unclipped) power
+    mpc.temperature_update(read_time, control_mpc.AMBIENT_TEMP, 26.0)
+    assert 0.0 < mpc.last_power < PROFILE["heater_power"]
+    # Heater off: output clipped at zero for this many updates
+    for _ in range(clipped_updates):
+        read_time += PERIOD
+        mpc.temperature_update(read_time, control_mpc.AMBIENT_TEMP, 0.0)
 
     # The sensor reads well above the model, so the block is not steady and
-    # only the heater output decides whether ambient is learned.
-    mpc.temperature_update(10.0, 60.0, 0.0)
+    # only the clip history decides whether ambient is learned.
+    ambient = mpc.state_ambient_temp
+    mpc.temperature_update(read_time + PERIOD, 60.0, 0.0)
 
-    learned = mpc.state_ambient_temp != control_mpc.AMBIENT_TEMP
-    assert learned == learns
+    assert (mpc.state_ambient_temp != ambient) == learns
