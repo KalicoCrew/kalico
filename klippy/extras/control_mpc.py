@@ -267,9 +267,13 @@ class ControlMPC:
             if temp != 0.0:
                 self.state_ambient_temp = temp
                 self.want_ambient_refresh = False
-        if (self.last_power > 0 and self.last_power < 1.0) or abs(
-            expected_block_dT + adjustment_dT
-        ) < self.const_steady_state_rate * dt:
+        # Learn ambient while the heater output is not clipped (last_power
+        # is in watts) or the block temperature is steady.
+        if (
+            0.0 < self.last_power < self.heater_max_power
+            or abs(expected_block_dT + adjustment_dT)
+            < self.const_steady_state_rate * dt
+        ):
             if adjustment_dT > 0.0:
                 ambient_delta = max(
                     adjustment_dT, self.const_min_ambient_change * dt
