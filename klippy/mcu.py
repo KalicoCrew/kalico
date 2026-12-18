@@ -788,15 +788,23 @@ class MCU_adc:
         max_sample = max(
             0, min(0xFFFF, int(math.ceil(self._max_sample * max_adc)))
         )
+        # Request one 16-bit sum per report on MCUs supporting ADC batching.
+        batch_cmd = (
+            "query_analog_in oid=%c clock=%u sample_ticks=%u sample_count=%c"
+            " rest_ticks=%u bytes_per_report=%c"
+            " min_value=%hu max_value=%hu range_check_count=%c"
+        )
+        self._batched = self._mcu.try_lookup_command(batch_cmd) is not None
         self._mcu.add_config_cmd(
             "query_analog_in oid=%d clock=%d sample_ticks=%d sample_count=%d"
-            " rest_ticks=%d min_value=%d max_value=%d range_check_count=%d"
+            " rest_ticks=%d%s min_value=%d max_value=%d range_check_count=%d"
             % (
                 self._oid,
                 clock,
                 sample_ticks,
                 self._sample_count,
                 self._report_clock,
+                " bytes_per_report=2" if self._batched else "",
                 min_sample,
                 max_sample,
                 self._range_check_count,
@@ -808,7 +816,18 @@ class MCU_adc:
         )
 
     def _handle_analog_in_state(self, params):
-        last_value = params["value"] * self._inv_max_adc
+        if self._batched:
+            data = params.get("values", b"")
+            if len(data) != 2:
+                self._mcu.get_printer().invoke_async_shutdown(
+                    "Invalid ADC report from MCU '%s' pin %s"
+                    % (self._mcu.get_name(), self._pin)
+                )
+                return
+            value = int.from_bytes(data, "little")
+        else:
+            value = params["value"]
+        last_value = value * self._inv_max_adc
         next_clock = self._mcu.clock32_to_clock64(params["next_clock"])
         last_read_clock = next_clock - self._report_clock
         last_read_time = self._mcu.clock_to_print_time(last_read_clock)
