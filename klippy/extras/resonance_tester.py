@@ -256,6 +256,10 @@ class ResonanceTestExecutor:
             gcmd,
         ):
             self._run_test(test_seq, axis, gcmd)
+        # The test moves the toolhead directly and stops away from where it
+        # started, so the g-code position must be updated to match
+        gcode_move = self.printer.lookup_object("gcode_move")
+        gcode_move.reset_last_position()
 
     def _run_test(self, test_seq, axis, gcmd):
         reactor = self.printer.get_reactor()
