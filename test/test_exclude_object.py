@@ -238,7 +238,9 @@ def extruder_moves(moves, lines, owner):
 
 
 @pytest.mark.parametrize("retraction", RETRACTION)
-@pytest.mark.parametrize("excluded, printed", [("FIRST", "LAST")])
+@pytest.mark.parametrize(
+    "excluded, printed", [("FIRST", "LAST"), ("LAST", "FIRST")]
+)
 def test_remaining_object_is_printed_unchanged(retraction, excluded, printed):
     lines = sliced_print(retraction)
     reference = run_print(lines)

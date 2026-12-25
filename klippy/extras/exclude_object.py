@@ -68,6 +68,7 @@ class ExcludeObject:
             self.max_position_excluded = 0
             self.extruder_adj = 0
             self.initial_extrusion_moves = 5
+            self.excluded_travel_speed = None
             self.last_position = [0.0, 0.0, 0.0, 0.0]
 
             self.get_position()
@@ -179,6 +180,10 @@ class ExcludeObject:
             if i != 3:
                 offset[i] = newpos[i] - self.last_position_extruded[i]
         offset[3] = offset[3] + newpos[3] - self.last_position[3]
+        if newpos[3] != self.last_position[3]:
+            self.excluded_travel_speed = None
+        elif newpos[:2] != self.last_position[:2]:
+            self.excluded_travel_speed = speed
         self.last_position[:] = newpos
         self.last_position_excluded[:] = self.last_position
         self.max_position_excluded = max(self.max_position_excluded, newpos[3])
@@ -197,7 +202,27 @@ class ExcludeObject:
             - self.last_position_excluded[3]
             - (self.max_position_extruded - self.last_position_extruded[3])
         )
+        self._finish_excluded_travel(newpos)
         self._normal_move(newpos, speed)
+
+    def _finish_excluded_travel(self, newpos):
+        travel_speed = self.excluded_travel_speed
+        self.excluded_travel_speed = None
+        offset = self._get_extrusion_offsets(len(newpos))
+        if travel_speed is None or not (offset[0] or offset[1]):
+            return
+        is_travel = (
+            newpos[:2] != self.last_position[:2]
+            and newpos[3] == self.last_position[3]
+        )
+        if is_travel:
+            return
+        pos = newpos[:]
+        for i, last_pos in enumerate(self.last_position[: len(pos)]):
+            if i != 3:
+                offset[i] = 0
+            pos[i] = last_pos - offset[i]
+        self.next_transform.move(pos, travel_speed)
 
     def _test_in_excluded_region(self):
         # Inside cancelled object
