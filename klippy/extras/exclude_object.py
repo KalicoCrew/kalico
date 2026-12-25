@@ -115,6 +115,12 @@ class ExcludeObject:
     def get_position(self):
         pos = self.next_transform.get_position()
         offset = self._get_extrusion_offsets(len(pos))
+        # An extruder move that bypassed move() is not a g-code retraction
+        e_adj = pos[3] + offset[3] - self.last_position[3]
+        self.max_position_extruded += e_adj
+        self.max_position_excluded += e_adj
+        self.last_position_extruded[3] += e_adj
+        self.last_position_excluded[3] += e_adj
         for i in range(len(pos)):
             self.last_position[i] = pos[i] + offset[i]
         return list(self.last_position)
