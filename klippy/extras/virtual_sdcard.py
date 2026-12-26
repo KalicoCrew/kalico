@@ -199,6 +199,7 @@ class VirtualSDGCodeProvider:
 
     def set_file_position(self, pos):
         self.next_file_position = pos
+        self.file_position = pos
 
     # G-Code commands
     def cmd_error(self, gcmd):
