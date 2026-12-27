@@ -78,20 +78,19 @@ class Move:
     def calc_junction(self, prev_move):
         if not self.is_kinematic_move or not prev_move.is_kinematic_move:
             return
-        # Allow extra axes to calculate maximum junction
-        ea_v2 = [
-            ea.calc_junction(prev_move, self, e_index + 3)
-            for e_index, ea in enumerate(self.toolhead.extra_axes)
-        ]
         max_start_v2 = min(
-            [
-                self.max_cruise_v2,
-                prev_move.max_cruise_v2,
-                prev_move.next_junction_v2,
-                prev_move.max_start_v2 + prev_move.delta_v2,
-            ]
-            + ea_v2
+            self.max_cruise_v2,
+            prev_move.max_cruise_v2,
+            prev_move.next_junction_v2,
+            prev_move.max_start_v2 + prev_move.delta_v2,
         )
+        # Allow extra axes to calculate maximum junction
+        ea_index = 3
+        for ea in self.toolhead.extra_axes:
+            ea_v2 = ea.calc_junction(prev_move, self, ea_index)
+            if ea_v2 < max_start_v2:
+                max_start_v2 = ea_v2
+            ea_index += 1
         # Find max velocity using "approximated centripetal velocity"
         axes_r = self.axes_r
         prev_axes_r = prev_move.axes_r

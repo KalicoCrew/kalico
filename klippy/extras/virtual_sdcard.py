@@ -322,7 +322,10 @@ class VirtualSD:
                 next_file_position = self.file_position + len(line) + 1
             self.next_file_position = next_file_position
             try:
-                self.gcode.run_script(line)
+                command = line.lstrip()
+                # Skip blank lines and comments: over a tenth of a sliced file
+                if command and command[0] != ";":
+                    self.gcode.run_script(line)
             except self.gcode.error as e:
                 error_message = str(e)
                 try:
