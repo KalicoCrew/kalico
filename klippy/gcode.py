@@ -580,6 +580,26 @@ class GCodeDispatch:
 
     # Parse input into commands
     args_r = re.compile("([A-Z_]+|[A-Z*])")
+    # "G1 X10.5 E-.8": a command and numbers only, one space apart
+    plain_r = re.compile(r"[A-MO-Z][0-9]+(?: [A-Z][-+]?[0-9.]+)*")
+
+    def _parse_line(self, line):
+        # Break line into parts and determine command
+        upper = line.upper()
+        if self.plain_r.fullmatch(upper):
+            # Nearly every line of a print, at half the cost of the code below
+            words = upper.split(" ")
+            return words[0], {word[0]: word[1:] for word in words}
+        parts = self.args_r.split(upper)
+        if "".join(parts[:2]) == "N":
+            # Skip line number at start of command
+            cmd = "".join(parts[3:5]).strip()
+        else:
+            cmd = "".join(parts[:3]).strip()
+        params = {
+            parts[i]: parts[i + 1].strip() for i in range(1, len(parts), 2)
+        }
+        return cmd, params
 
     def _process_commands(self, commands, ack_callback, context: GCodeContext):
         with context.manage():
@@ -589,19 +609,9 @@ class GCodeDispatch:
                 cpos = line.find(";")
                 if cpos >= 0:
                     line = line[:cpos]
-                # Break line into parts and determine command
-                parts = self.args_r.split(line.upper())
-                if "".join(parts[:2]) == "N":
-                    # Skip line number at start of command
-                    cmd = "".join(parts[3:5]).strip()
-                else:
-                    cmd = "".join(parts[:3]).strip()
+                cmd, params = self._parse_line(line)
                 if cmd == "RETURN" and context.is_nested():
                     return
-                params = {
-                    parts[i]: parts[i + 1].strip()
-                    for i in range(1, len(parts), 2)
-                }
                 try:
                     if (
                         cmd not in self.gcode_lockfree
