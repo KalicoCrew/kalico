@@ -70,6 +70,22 @@ class InterruptToken(ReactorCompletion):
 Coord = collections.namedtuple("Coord", ("x", "y", "z", "e"))
 
 
+class GCodeContextManager:
+    # A class, not a generator: entered for every line of a print
+    __slots__ = ("_context", "_release_on_exit")
+
+    def __init__(self, context: GCodeContext):
+        self._context = context
+
+    def __enter__(self) -> GCodeContext:
+        self._release_on_exit = not self._context.owns_mutex()
+        return self._context
+
+    def __exit__(self, *exc_info) -> None:
+        if self._release_on_exit and self._context.owns_mutex():
+            self._context.release_mutex()
+
+
 class GCodeContext(Protocol):
     def get_root(self) -> GCodeContext: ...
 
@@ -84,14 +100,8 @@ class GCodeContext(Protocol):
     def release(self) -> ContextManager[None]:
         return self.get_root().release()
 
-    @contextlib.contextmanager
-    def manage(self) -> Iterator[GCodeContext]:
-        release_on_exit = not self.owns_mutex()
-        try:
-            yield self
-        finally:
-            if release_on_exit and self.owns_mutex():
-                self.release_mutex()
+    def manage(self) -> ContextManager[GCodeContext]:
+        return GCodeContextManager(self)
 
 
 class GCodeContextRoot(GCodeContext):
