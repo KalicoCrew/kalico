@@ -712,14 +712,22 @@ class GCodeDispatch:
         self.respond_info("Klipper state: %s" % (state,), log=False)
 
     # Parameter parsing helpers
+    # Printable text without the characters shlex treats specially: " ' \ # ;
+    plain_params_r = re.compile(r"[ \t\r\n!$-&(-:<-\[\]-~]*")
+
     def _get_extended_params(self, gcmd):
         rawparams = gcmd.get_raw_command_parameters()
-        # Extract args while allowing shell style quoting
-        s = shlex.shlex(rawparams, posix=True)
-        s.whitespace_split = True
-        s.commenters = "#;"
+        if self.plain_params_r.fullmatch(rawparams):
+            # Nothing quoted: shlex would only split on the spaces, reading
+            # one character at a time
+            args = rawparams.split()
+        else:
+            # Extract args while allowing shell style quoting
+            args = shlex.shlex(rawparams, posix=True)
+            args.whitespace_split = True
+            args.commenters = "#;"
         try:
-            eparams = [earg.split("=", 1) for earg in s]
+            eparams = [earg.split("=", 1) for earg in args]
             eparams = {k.upper(): v for k, v in eparams}
         except ValueError as e:
             raise self.error(
