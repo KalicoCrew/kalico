@@ -369,6 +369,11 @@ class BedMesh:
                     % (z, self.fade_target)
                 )
             self.toolhead.move([x, y, z + self.fade_target] + newpos[3:], speed)
+        elif self.splitter.is_short_move(self.last_position, newpos):
+            # Nearly every move of a print: only its end needs the mesh
+            split_move = list(newpos)
+            split_move[2] += self.splitter.calc_z_offset(newpos, factor)
+            self.toolhead.move(split_move, speed)
         else:
             self.splitter.build_move(self.last_position, newpos, factor)
             while not self.splitter.traverse_complete:
@@ -1237,6 +1242,18 @@ class MoveSplitter:
         self.z_mesh = mesh
         self.fade_offset = fade_offset
 
+    def is_short_move(self, prev_pos, next_pos):
+        # split() checks the mesh along the way only past move_check_distance
+        dx = next_pos[0] - prev_pos[0]
+        dy = next_pos[1] - prev_pos[1]
+        dz = next_pos[2] - prev_pos[2]
+        dist = self.move_check_distance
+        return dx * dx + dy * dy + dz * dz < dist * dist
+
+    def calc_z_offset(self, pos, factor):
+        offset = self.fade_offset
+        return factor * (self.z_mesh.calc_z(pos[0], pos[1]) - offset) + offset
+
     def build_move(self, prev_pos, next_pos, factor):
         self.prev_pos = tuple(prev_pos)
         self.next_pos = tuple(next_pos)
@@ -1250,9 +1267,7 @@ class MoveSplitter:
         self.axis_move = [not isclose(d, 0.0, abs_tol=1e-10) for d in axes_d]
 
     def _calc_z_offset(self, pos):
-        z = self.z_mesh.calc_z(pos[0], pos[1])
-        offset = self.fade_offset
-        return self.z_factor * (z - offset) + offset
+        return self.calc_z_offset(pos, self.z_factor)
 
     def _set_next_move(self, distance_from_prev):
         t = distance_from_prev / self.total_move_length
