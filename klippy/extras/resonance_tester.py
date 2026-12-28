@@ -305,6 +305,8 @@ class ResonanceTestExecutor:
             decel_X, decel_Y = axis.get_point(d_decel)
             toolhead.set_max_velocities(None, old_max_accel, None, None)
             toolhead.move([X + decel_X, Y + decel_Y] + tpos[2:], abs(last_v))
+        # Return to the start position and update the g-code position
+        toolhead.manual_move(tpos[:3], toolhead_info["max_velocity"])
 
 
 class ResonanceTester:
