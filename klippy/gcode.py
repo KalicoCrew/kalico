@@ -70,6 +70,22 @@ class InterruptToken(ReactorCompletion):
 Coord = collections.namedtuple("Coord", ("x", "y", "z", "e"))
 
 
+class GCodeContextManager:
+    # A class, not a generator: entered for every line of a print
+    __slots__ = ("_context", "_release_on_exit")
+
+    def __init__(self, context: GCodeContext):
+        self._context = context
+
+    def __enter__(self) -> GCodeContext:
+        self._release_on_exit = not self._context.owns_mutex()
+        return self._context
+
+    def __exit__(self, *exc_info) -> None:
+        if self._release_on_exit and self._context.owns_mutex():
+            self._context.release_mutex()
+
+
 class GCodeContext(Protocol):
     def get_root(self) -> GCodeContext: ...
 
@@ -84,14 +100,8 @@ class GCodeContext(Protocol):
     def release(self) -> ContextManager[None]:
         return self.get_root().release()
 
-    @contextlib.contextmanager
-    def manage(self) -> Iterator[GCodeContext]:
-        release_on_exit = not self.owns_mutex()
-        try:
-            yield self
-        finally:
-            if release_on_exit and self.owns_mutex():
-                self.release_mutex()
+    def manage(self) -> ContextManager[GCodeContext]:
+        return GCodeContextManager(self)
 
 
 class GCodeContextRoot(GCodeContext):
@@ -570,6 +580,26 @@ class GCodeDispatch:
 
     # Parse input into commands
     args_r = re.compile("([A-Z_]+|[A-Z*])")
+    # "G1 X10.5 E-.8": a command and numbers only, one space apart
+    plain_r = re.compile(r"[A-MO-Z][0-9]+(?: [A-Z][-+]?[0-9.]+)*")
+
+    def _parse_line(self, line):
+        # Break line into parts and determine command
+        upper = line.upper()
+        if self.plain_r.fullmatch(upper):
+            # Nearly every line of a print, at half the cost of the code below
+            words = upper.split(" ")
+            return words[0], {word[0]: word[1:] for word in words}
+        parts = self.args_r.split(upper)
+        if "".join(parts[:2]) == "N":
+            # Skip line number at start of command
+            cmd = "".join(parts[3:5]).strip()
+        else:
+            cmd = "".join(parts[:3]).strip()
+        params = {
+            parts[i]: parts[i + 1].strip() for i in range(1, len(parts), 2)
+        }
+        return cmd, params
 
     def _process_commands(self, commands, ack_callback, context: GCodeContext):
         with context.manage():
@@ -579,19 +609,9 @@ class GCodeDispatch:
                 cpos = line.find(";")
                 if cpos >= 0:
                     line = line[:cpos]
-                # Break line into parts and determine command
-                parts = self.args_r.split(line.upper())
-                if "".join(parts[:2]) == "N":
-                    # Skip line number at start of command
-                    cmd = "".join(parts[3:5]).strip()
-                else:
-                    cmd = "".join(parts[:3]).strip()
+                cmd, params = self._parse_line(line)
                 if cmd == "RETURN" and context.is_nested():
                     return
-                params = {
-                    parts[i]: parts[i + 1].strip()
-                    for i in range(1, len(parts), 2)
-                }
                 try:
                     if (
                         cmd not in self.gcode_lockfree
@@ -712,14 +732,22 @@ class GCodeDispatch:
         self.respond_info("Klipper state: %s" % (state,), log=False)
 
     # Parameter parsing helpers
+    # Printable text without the characters shlex treats specially: " ' \ # ;
+    plain_params_r = re.compile(r"[ \t\r\n!$-&(-:<-\[\]-~]*")
+
     def _get_extended_params(self, gcmd):
         rawparams = gcmd.get_raw_command_parameters()
-        # Extract args while allowing shell style quoting
-        s = shlex.shlex(rawparams, posix=True)
-        s.whitespace_split = True
-        s.commenters = "#;"
+        if self.plain_params_r.fullmatch(rawparams):
+            # Nothing quoted: shlex would only split on the spaces, reading
+            # one character at a time
+            args = rawparams.split()
+        else:
+            # Extract args while allowing shell style quoting
+            args = shlex.shlex(rawparams, posix=True)
+            args.whitespace_split = True
+            args.commenters = "#;"
         try:
-            eparams = [earg.split("=", 1) for earg in s]
+            eparams = [earg.split("=", 1) for earg in args]
             eparams = {k.upper(): v for k, v in eparams}
         except ValueError as e:
             raise self.error(
