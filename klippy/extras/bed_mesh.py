@@ -1438,16 +1438,45 @@ class ZMesh:
         return self.mesh_y_min + self.mesh_y_dist * index
 
     def calc_z(self, x, y):
-        if self.mesh_matrix is not None:
-            tbl = self.mesh_matrix
-            tx, xidx = self._get_linear_index(x + self.mesh_offsets[0], 0)
-            ty, yidx = self._get_linear_index(y + self.mesh_offsets[1], 1)
-            z0 = lerp(tx, tbl[yidx][xidx], tbl[yidx][xidx + 1])
-            z1 = lerp(tx, tbl[yidx + 1][xidx], tbl[yidx + 1][xidx + 1])
-            return lerp(ty, z0, z1)
-        else:
+        # Runs for every move of a print, so without helper functions
+        tbl = self.mesh_matrix
+        if tbl is None:
             # No mesh table generated, no z-adjustment
             return 0.0
+        x += self.mesh_offsets[0]
+        y += self.mesh_offsets[1]
+        # Mesh cell, held inside the mesh
+        mesh_min = self.mesh_x_min
+        mesh_dist = self.mesh_x_dist
+        xidx = math.floor((x - mesh_min) / mesh_dist)
+        if xidx < 0:
+            xidx = 0
+        elif xidx > self.mesh_x_count - 2:
+            xidx = self.mesh_x_count - 2
+        tx = (x - (mesh_min + mesh_dist * xidx)) / mesh_dist
+        if tx < 0.0:
+            tx = 0.0
+        elif tx > 1.0:
+            tx = 1.0
+        mesh_min = self.mesh_y_min
+        mesh_dist = self.mesh_y_dist
+        yidx = math.floor((y - mesh_min) / mesh_dist)
+        if yidx < 0:
+            yidx = 0
+        elif yidx > self.mesh_y_count - 2:
+            yidx = self.mesh_y_count - 2
+        ty = (y - (mesh_min + mesh_dist * yidx)) / mesh_dist
+        if ty < 0.0:
+            ty = 0.0
+        elif ty > 1.0:
+            ty = 1.0
+        # Interpolate along X on both edges, then along Y
+        row = tbl[yidx]
+        next_row = tbl[yidx + 1]
+        tx0 = 1.0 - tx
+        z0 = tx0 * row[xidx] + tx * row[xidx + 1]
+        z1 = tx0 * next_row[xidx] + tx * next_row[xidx + 1]
+        return (1.0 - ty) * z0 + ty * z1
 
     def get_z_range(self):
         if self.mesh_matrix is not None:
@@ -1468,25 +1497,6 @@ class ZMesh:
             return round(avg_z, 2)
         else:
             return 0.0
-
-    def _get_linear_index(self, coord, axis):
-        if axis == 0:
-            # X-axis
-            mesh_min = self.mesh_x_min
-            mesh_cnt = self.mesh_x_count
-            mesh_dist = self.mesh_x_dist
-            cfunc = self.get_x_coordinate
-        else:
-            # Y-axis
-            mesh_min = self.mesh_y_min
-            mesh_cnt = self.mesh_y_count
-            mesh_dist = self.mesh_y_dist
-            cfunc = self.get_y_coordinate
-        t = 0.0
-        idx = int(math.floor((coord - mesh_min) / mesh_dist))
-        idx = constrain(idx, 0, mesh_cnt - 2)
-        t = (coord - cfunc(idx)) / mesh_dist
-        return constrain(t, 0.0, 1.0), idx
 
     def _sample_direct(self, z_matrix):
         self.mesh_matrix = [y[:] for y in z_matrix]

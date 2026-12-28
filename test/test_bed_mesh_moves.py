@@ -1,7 +1,36 @@
+import math
 import random
 from types import SimpleNamespace
 
 from klippy.extras.bed_mesh import MoveSplitter, ZMesh
+
+
+def general_calc_z(mesh, x, y):
+    def locate(coord, low, dist, count):
+        idx = min(count - 2, max(0, int(math.floor((coord - low) / dist))))
+        return min(1.0, max(0.0, (coord - (low + dist * idx)) / dist)), idx
+
+    def lerp(t, a, b):
+        return (1.0 - t) * a + t * b
+
+    tx, i = locate(
+        x + mesh.mesh_offsets[0],
+        mesh.mesh_x_min,
+        mesh.mesh_x_dist,
+        mesh.mesh_x_count,
+    )
+    ty, j = locate(
+        y + mesh.mesh_offsets[1],
+        mesh.mesh_y_min,
+        mesh.mesh_y_dist,
+        mesh.mesh_y_count,
+    )
+    tbl = mesh.mesh_matrix
+    return lerp(
+        ty,
+        lerp(tx, tbl[j][i], tbl[j][i + 1]),
+        lerp(tx, tbl[j + 1][i], tbl[j + 1][i + 1]),
+    )
 
 
 def make_mesh():
@@ -26,6 +55,17 @@ def make_mesh():
     )
     mesh.set_mesh_offsets([1.5, -2.0])
     return mesh
+
+
+def test_mesh_height_as_before_inside_and_outside_the_mesh():
+    mesh = make_mesh()
+    rng = random.Random(3)
+    points = [
+        (rng.uniform(-30, 280), rng.uniform(-30, 280)) for _ in range(5000)
+    ]
+    points += [(3.5, 12.0), (243.5, 242.0), (5.0, 10.0), (245.0, 240.0)]
+    for x, y in points:
+        assert mesh.calc_z(x, y) == general_calc_z(mesh, x, y)
 
 
 def test_short_moves_end_where_the_splitter_ends_them():
