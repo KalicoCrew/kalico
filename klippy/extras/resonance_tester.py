@@ -73,11 +73,16 @@ def suspend_limits(printer, max_accel, max_velocity, input_shaping, gcmd):
     old_max_accel = toolhead_info["max_accel"]
     old_minimum_cruise_ratio = toolhead_info["minimum_cruise_ratio"]
     old_max_velocity = toolhead_info["max_velocity"]
+    kin = toolhead.get_kinematics()
+    # Diagonal moves can need up to sqrt(2) times the toolhead velocity and
+    # acceleration per motor. Each test move still sets its own values.
+    diagonal_scale = math.sqrt(2.0)
+    max_velocity *= diagonal_scale
+    axis_accel = max_accel * diagonal_scale
     gcmd.run_script(
         "SET_VELOCITY_LIMIT ACCEL=%.3f MINIMUM_CRUISE_RATIO=0 VELOCITY=%.3f"
         % (max_accel, max_velocity)
     )
-    kin = toolhead.get_kinematics()
     old_max_velocities = getattr(kin, "max_velocities", None)
     if old_max_velocities is not None:
         kin.max_velocities = [
@@ -87,15 +92,15 @@ def suspend_limits(printer, max_accel, max_velocity, input_shaping, gcmd):
         ]
     old_max_accels = getattr(kin, "max_accels", None)
     if old_max_accels is not None:
-        kin.max_accels = [max_accel, max_accel, old_max_accels[-1]]
+        kin.max_accels = [axis_accel, axis_accel, old_max_accels[-1]]
     # FIXME: could be cleaner if limited_corexy were using the same format than
     # limited_cartesian
     old_max_x_accel = getattr(kin, "max_x_accel", None)
     if old_max_x_accel is not None:
-        kin.max_x_accel = max_accel
+        kin.max_x_accel = axis_accel
     old_max_y_accel = getattr(kin, "max_y_accel", None)
     if old_max_y_accel is not None:
-        kin.max_y_accel = max_accel
+        kin.max_y_accel = axis_accel
     old_scale_per_axis = getattr(kin, "scale_per_axis", None)
     if old_scale_per_axis is not None:
         kin.scale_per_axis = False
